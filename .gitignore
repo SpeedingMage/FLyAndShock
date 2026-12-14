@@ -1,0 +1,15 @@
+/target/
+/build/
+/out/
+.gradle/
+.idea/
+*.iml
+*.class
+*.log
+.env
+/Erros/*/*
+!/Erros/*/.gitkeep
+/TempResources/*
+!/TempResources/.gitkeep
+
+/run/

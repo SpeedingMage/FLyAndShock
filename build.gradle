@@ -1,0 +1,44 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.36'
+}
+group = 'dev.flyandshock'
+version = '0.4.1'
+base.archivesName = 'flyandshock-1.19.2'
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft {
+    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+    mappings channel: 'official', version: '1.19.2'
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            mods { flyandshock { source sourceSets.main } }
+        }
+        if (project.hasProperty('pulseBench')) {
+            gameTestServer {
+                workingDirectory project.file('build/pulse-bench')
+                property 'forge.enabledGameTestNamespaces', 'minecraft,flyandshock'
+            }
+        }
+        client {}
+        server { args '--nogui' }
+    }
+}
+dependencies { minecraft 'net.minecraftforge:forge:1.19.2-43.3.13' }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar.finalizedBy('reobfJar')
+jar {
+    manifest.attributes('Implementation-Version': project.version, 'MixinConfigs': 'flyandshock.mixins.json')
+    exclude '**/.gitkeep'
+}
+minecraft.runs.configureEach { args '--mixin', 'flyandshock.mixins.json' }
+tasks.register('geometryTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.flyandshock.CylinderTest'
+}
+check.dependsOn geometryTest
+
+if (project.hasProperty('pulseBench')) {
+    sourceSets.main.java.srcDir 'src/bench/java'
+    jar.exclude '**/PulseBench*.class'
+}

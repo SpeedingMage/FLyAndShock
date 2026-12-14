@@ -1,0 +1,20 @@
+modLoader="javafml"
+loaderVersion="[43,44)"
+license="All Rights Reserved"
+[[mods]]
+modId="flyandshock"
+version="${file.jarVersion}"
+displayName="Fly and Shock"
+description='''Elytra-style flight, high speed impacts and a directional shock wave.'''
+[[dependencies.flyandshock]]
+modId="forge"
+mandatory=true
+versionRange="[43.3.13,44)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.flyandshock]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.19.2]"
+ordering="NONE"
+side="BOTH"
