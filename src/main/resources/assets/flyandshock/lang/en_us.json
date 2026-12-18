@@ -1,5 +1,6 @@
 {
   "key.flyandshock.pulse": "Shock (hold to repeat)",
   "category.flyandshock": "Fly and Shock",
-  "key.flyandshock.dread": "Unleash Dread"
+  "key.flyandshock.dread": "Unleash Dread",
+  "key.flyandshock.clear": "Clear area (permanent, 128 blocks)"
 }

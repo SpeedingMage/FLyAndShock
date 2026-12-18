@@ -32,6 +32,7 @@ public class CylinderTest {
                 || !Controls.modFlight(false,false)) throw new AssertionError("native flight priority");
         System.out.println("32 jump input combinations and native flight priority passed");
         PulsePlanTest.verify();
+        ClearPlanTest.verify();
         var shell = new ShellCursor();
         var visited = new java.util.BitSet();
         while (shell.shell <= 39) {

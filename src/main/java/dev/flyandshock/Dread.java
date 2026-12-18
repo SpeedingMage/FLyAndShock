@@ -26,14 +26,14 @@ final class Dread {
         if (now < NEXT.getOrDefault(player, 0L)) return;
         NEXT.put(player, now + Controls.INTERVAL);
         Vec3 center = player.position();
-        var flash = new FlyAndShock.Sphere(player.getBoundingBox().getCenter());
+        var flash = DreadBlasts.start(player);
         for (ServerPlayer viewer : level.players()) {
             if (viewer.distanceToSqr(center) <= 192*192)
                 FlyAndShock.NET.send(PacketDistributor.PLAYER.with(() -> viewer), flash);
         }
         level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_SONIC_BOOM,
                 SoundSource.PLAYERS, 5, 0.6F);
-        // Snapshot targets once. Only the visual shell travels over subsequent ticks.
+        // Snapshot targets once. The shell and terrain bursts travel over subsequent ticks.
         for (var e : level.getEntitiesOfClass(LivingEntity.class, new AABB(center, center).inflate(RADIUS + 1))) {
             if (e == player || !e.isAlive() || e.isSpectator() || e instanceof ArmorStand) continue;
             if (e instanceof Player other && (other.isCreative() || !player.canHarmPlayer(other))) continue;

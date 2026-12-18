@@ -2,7 +2,7 @@ plugins {
     id 'net.minecraftforge.gradle' version '6.0.36'
 }
 group = 'dev.flyandshock'
-version = '0.4.1'
+version = '0.5.2'
 base.archivesName = 'flyandshock-1.19.2'
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 minecraft {
@@ -40,5 +40,5 @@ check.dependsOn geometryTest
 
 if (project.hasProperty('pulseBench')) {
     sourceSets.main.java.srcDir 'src/bench/java'
-    jar.exclude '**/PulseBench*.class'
+    jar.exclude '**/PulseBench*.class', 'com/aljun/**'
 }

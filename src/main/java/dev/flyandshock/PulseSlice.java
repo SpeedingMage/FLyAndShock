@@ -6,9 +6,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.BlockEvent;
 
 /** Resumable, server-thread-only work for a complete trajectory. */
@@ -20,20 +18,28 @@ final class PulseSlice {
     // A single budget shared by every player and dimension, not one per shot.
     static final class Budget {
         final long deadline;
-        int changes, remoteCredit, requests;
+        private final long terrainDeadline;
+        final Set<ServerPlayer> alerted = new HashSet<>();
+        int changes, remoteCredit, fastCredit, requests;
         final int lookahead;
         private final Map<ServerLevel, Map<Long, LevelChunk>> loaded = new IdentityHashMap<>();
 
         Budget(float averageMillis) {
             // Allow bursts on an idle server. Keep headroom for light updates and packet assembly.
             double spare = Math.max(0, Math.min(1, (44 - averageMillis) / 24));
-            deadline = System.nanoTime() + (long)(3_000_000 + spare * 13_000_000);
+            long start = System.nanoTime();
+            deadline = start + (long)(3_000_000 + spare * 13_000_000);
+            // The busy-server base allowance was often exhausted in under 1 ms.
+            // Reserve time for the two large cuts, without extending explosion work.
+            terrainDeadline = start + (long)(6_000_000 + spare * 10_000_000);
             changes = 1024 + (int)(spare * 15360);
             // Non-ticking chunks don't need block delta packets or mob path updates.
             // Extra throughput there never increases the cap for visible updates.
             remoteCredit = (int)(spare * spare * 8192);
-            requests = 1 + (int)(spare * 5);
-            lookahead = 4 + (int)(spare * 20);
+            // Dense terrain edits can spend unused time without raising the tick deadline.
+            fastCredit = 32768 + (int)(spare * 49152);
+            requests = 2 + (int)(spare * 6);
+            lookahead = 8 + (int)(spare * 16);
         }
 
         LevelChunk chunk(ServerLevel level, int x, int z) {
@@ -51,6 +57,26 @@ final class PulseSlice {
                     || ((z&15)==15 && chunk(level,cx,cz+1)==null);
         }
 
+        // Known-shape is also safe on a cut surface surrounded by inert terrain.
+        // Check live neighbors, including across section seams, without loading chunks.
+        boolean inertNeighbors(ServerLevel level, LevelChunk chunk, BlockPos pos) {
+            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+            return inert(level,chunk,x-1,y,z) && inert(level,chunk,x+1,y,z)
+                    && inert(level,chunk,x,y-1,z) && inert(level,chunk,x,y+1,z)
+                    && inert(level,chunk,x,y,z-1) && inert(level,chunk,x,y,z+1);
+        }
+
+        private boolean inert(ServerLevel level, LevelChunk chunk, int x, int y, int z) {
+            if (level.isOutsideBuildHeight(y)) return true;
+            if (chunk.getPos().x != (x>>4) || chunk.getPos().z != (z>>4)) {
+                chunk = chunk(level,x>>4,z>>4);
+                if (chunk == null) return false;
+            }
+            var section = chunk.getSection(level.getSectionIndex(y));
+            return section.hasOnlyAir() || TerrainSection.inert(section.getBlockState(x&15,y&15,z&15));
+        }
+
+        boolean terrainSpent() { return changes <= 0 || System.nanoTime() >= terrainDeadline; }
         boolean spent() { return changes <= 0 || System.nanoTime() >= deadline; }
     }
 
@@ -65,10 +91,12 @@ final class PulseSlice {
     private static final class Work {
         final Column column;
         final PulsePlan.Tile tile;
+        final boolean full;
         int row, remaining;
         short[] visited;
 
-        Work(Column column, PulsePlan.Tile tile) {
+        Work(Column column, PulsePlan.Tile tile, boolean full) {
+            this.full = full;
             this.column = column;
             this.tile = tile;
         }
@@ -77,18 +105,26 @@ final class PulseSlice {
     private final Deque<Work> pilot = new ArrayDeque<>();
     private final Map<ChunkPos, Column> columns = new LinkedHashMap<>();
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-    private final PulsePlan plan;
+    private final PulseUpdates.Buffer buffer = new PulseUpdates.Buffer();
+    private final TerrainPlan plan;
+    private final java.util.function.BiConsumer<ServerPlayer, ChunkPos> onColumnDone;
     private final int id;
     private int tickets;
 
-    PulseSlice(ServerLevel level, int id, PulsePlan plan) {
+    PulseSlice(ServerLevel level, int id, TerrainPlan plan) {
+        this(level, id, plan, null);
+    }
+
+    PulseSlice(ServerLevel level, int id, TerrainPlan plan,
+               java.util.function.BiConsumer<ServerPlayer, ChunkPos> onColumnDone) {
         this.plan = plan;
+        this.onColumnDone = onColumnDone;
         this.id = id;
         for (var tile : plan.tiles(level.getMinBuildHeight(), level.getMaxBuildHeight())) {
             ChunkPos pos = new ChunkPos(tile.x() >> 4, tile.z() >> 4);
             if (!level.getWorldBorder().isWithinBounds(pos)) continue;
             Column column = columns.computeIfAbsent(pos, Column::new);
-            Work work = new Work(column, tile);
+            Work work = new Work(column, tile, plan.full(tile));
             column.tiles.add(work);
             if (plan.nearAxis(tile)) pilot.add(work);
         }
@@ -134,14 +170,14 @@ final class PulseSlice {
         if (tickets < budget.lookahead && budget.requests > 0) {
             int lookahead = budget.lookahead + 12;
             for (Column c : columns.values()) {
-                if (budget.requests == 0 || budget.spent() || lookahead-- == 0) break;
+                if (budget.requests == 0 || budget.terrainSpent() || lookahead-- == 0) break;
                 if (budget.chunk(level,c.pos.x,c.pos.z)==null) request(level,c,budget);
             }
         }
         // Open the line of sight through loaded terrain first. An unavailable
         // section simply joins the normal pass, without holding up the others.
         while (!pilot.isEmpty()) {
-            if (budget.spent()) return false;
+            if (budget.terrainSpent()) return false;
             Work work = pilot.peek();
             Column c = work.column;
             if (columns.containsKey(c.pos)) {
@@ -152,7 +188,7 @@ final class PulseSlice {
             pilot.remove();
         }
         // Do not stall the rest of the beam behind one unavailable chunk.
-        for (var it = columns.values().iterator(); it.hasNext() && !budget.spent();) {
+        for (var it = columns.values().iterator(); it.hasNext() && !budget.terrainSpent();) {
             Column c = it.next();
             LevelChunk chunk = budget.chunk(level, c.pos.x, c.pos.z);
             if (chunk == null) {
@@ -161,8 +197,16 @@ final class PulseSlice {
             }
             c.started = true;
             while (!c.tiles.isEmpty()) {
-                if (budget.spent() || !clearTile(p, level, chunk, c.tiles.peek(), budget, false)) return false;
+                if (budget.terrainSpent() || !clearTile(p, level, chunk, c.tiles.peek(), budget, false)) return false;
                 c.tiles.remove();
+            }
+            if (onColumnDone != null) {
+                // FULL chunks can become available before their saved entities arrive.
+                if (!level.areEntitiesLoaded(c.pos.toLong())) {
+                    request(level, c, budget);
+                    continue;
+                }
+                onColumnDone.accept(p, c.pos);
             }
             release(level, c);
             it.remove();
@@ -188,7 +232,7 @@ final class PulseSlice {
                 int bits = work.remaining;
                 work.remaining = 0;
                 if (bits == 0) {
-                    bits = plan.mask(tile.x(), y, z, central);
+                    bits = work.full && !central ? 0xffff : plan.mask(tile.x(), y, z, central);
                     if (!central && work.visited != null) bits &= ~work.visited[row];
                 }
                 while (bits != 0) {
@@ -199,26 +243,24 @@ final class PulseSlice {
                     if (state.isAir()) continue;
                     int x = tile.x() + local;
                     cursor.set(x,y,z);
-                    if (!level.getWorldBorder().isWithinBounds(cursor) || !level.mayInteract(p,cursor)) continue;
+                    if (!level.mayInteract(p,cursor)) continue;
                     var pos = cursor.immutable();
-                    if (remote && budget.remoteCredit > 0) budget.remoteCredit--;
-                    else budget.changes--;
-                    if (!MinecraftForge.EVENT_BUS.post(new BlockEvent.BreakEvent(level,pos,state,p))) {
-                        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_SUPPRESS_DROPS;
-                        if ((plan.interior(x,y,z) && !state.hasBlockEntity() && state.getFluidState().isEmpty())
-                                || budget.unloadedEdge(level,x,z))
-                            flags |= Block.UPDATE_KNOWN_SHAPE;
-                        if (updates == null) updates = new PulseUpdates(level, chunk);
-                        updates.remove(pos, state, flags);
+                    boolean fast = false;
+                    if (!PulseBreaks.post(new BlockEvent.BreakEvent(level,pos,state,p), budget)) {
+                        if (updates == null) updates = new PulseUpdates(level, chunk, section, buffer);
+                        fast = updates.remove(pos, state, work.full || plan.interior(x,y,z), budget);
                     }
-                    if (budget.changes == 0 || (((budget.changes + budget.remoteCredit) & 7)==0 && budget.spent())) {
+                    if (fast && budget.fastCredit > 0) budget.fastCredit--;
+                    else if (remote && budget.remoteCredit > 0) budget.remoteCredit--;
+                    else budget.changes--;
+                    if (budget.changes == 0 || (((budget.changes + budget.remoteCredit + budget.fastCredit) & 7) == 0 && budget.terrainSpent())) {
                         work.remaining = bits;
                         if (bits == 0) work.row++;
                         return false;
                     }
                 }
                 work.row++;
-                if ((work.row & 15)==0 && budget.spent()) return false;
+                if ((work.row & 15)==0 && budget.terrainSpent()) return false;
             }
         } finally {
             if (updates != null) updates.close();

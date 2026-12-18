@@ -1,5 +1,6 @@
 {
   "key.flyandshock.pulse": "释放冲击（按住连发）",
   "category.flyandshock": "飞行与冲击",
-  "key.flyandshock.dread": "释放震慑"
+  "key.flyandshock.dread": "释放震慑",
+  "key.flyandshock.clear": "清场（永久清除周围 128 格）"
 }

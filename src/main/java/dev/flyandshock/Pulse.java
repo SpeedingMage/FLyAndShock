@@ -18,30 +18,44 @@ import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = FlyAndShock.ID)
 public final class Pulse {
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     private static final List<Pulse> RUNNING = new ArrayList<>();
     private static final Map<ServerPlayer, Long> NEXT = new WeakHashMap<>();
     private static int serial;
     private final int shot = ++serial;
     private final UUID owner;
     private PulseSlice pending;
+    private final boolean clearing;
     private final ServerLevel level;
     private final Vec3 origin, axis;
     private final Set<UUID> hit = new HashSet<>();
     private int start;
     private boolean terrainDone;
+    private final long startedAt;
+    private int fieldTicks, busyTicks;
 
-    Pulse(ServerPlayer p) {
+    Pulse(ServerPlayer p) { this(p, false); }
+
+    Pulse(ServerPlayer p, boolean clearing) {
+        this.clearing = clearing;
+        startedAt = clearing ? System.nanoTime() : 0;
         owner = p.getUUID();
         level = (ServerLevel) p.level;
-        origin = p.getEyePosition();
+        origin = clearing ? p.position() : p.getEyePosition();
         axis = p.getLookAngle().normalize();
         hit.add(p.getUUID());
+    }
+
+    static void clearField(ServerPlayer player) {
+        for (Pulse task : RUNNING)
+            if (task.clearing && task.owner.equals(player.getUUID())) return;
+        RUNNING.add(new Pulse(player, true));
     }
 
     static void fire(ServerPlayer p) {
         long now = p.level.getGameTime();
         if (now < NEXT.getOrDefault(p, 0L)) return;
-        if (RUNNING.stream().filter(s -> s.owner.equals(p.getUUID())).count() >= 8) return;
+        if (RUNNING.stream().filter(s -> !s.clearing && s.owner.equals(p.getUUID())).count() >= 8) return;
         NEXT.put(p, now + Controls.INTERVAL);
         RUNNING.add(new Pulse(p));
         p.level.playSound(null, p.blockPosition(), SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 2, 1);
@@ -52,6 +66,7 @@ public final class Pulse {
         if (event.phase != TickEvent.Phase.END) return;
         var server = event.getServer();
         var budget = new PulseSlice.Budget(server.getAverageTickTime());
+        DreadBlasts.drain(budget);
         Impact.drain(budget, RUNNING.isEmpty());
         if (RUNNING.isEmpty()) return;
         Collections.rotate(RUNNING, -1);
@@ -73,10 +88,31 @@ public final class Pulse {
     public static void stop(ServerStoppedEvent event) {
         RUNNING.clear();
         PulseSlice.reset();
+        DreadBlasts.reset();
         NEXT.clear();
     }
 
     boolean advance(ServerPlayer p, PulseSlice.Budget budget, List<Pulse> active) {
+        if (clearing) {
+            fieldTicks++;
+            if (level.getServer().getAverageTickTime() >= 44) busyTicks++;
+            if (budget.terrainSpent()) return false;
+            if (pending == null) {
+                var shape = new ClearPlan(origin.x, origin.y, origin.z);
+                double reach = ClearPlan.RADIUS + 1;
+                pending = new PulseSlice(level, shot, shape, (player, pos) -> removeEntities(player,
+                        new AABB(pos.getMinBlockX(), origin.y-reach, pos.getMinBlockZ(),
+                                pos.getMaxBlockX()+1, origin.y+reach, pos.getMaxBlockZ()+1)));
+                // Discard loaded entities immediately, including projectiles and items.
+                removeEntities(p, new AABB(origin, origin).inflate(ClearPlan.RADIUS + 1));
+            }
+            if (!pending.clear(p, level, budget)) return false;
+            // Catch drops from containers and entities that arrived during the cut.
+            removeEntities(p, new AABB(origin, origin).inflate(ClearPlan.RADIUS + 1));
+            LOGGER.info("FlyAndShock clear server complete: {} ms, {} ticks, {} busy ticks",
+                    (System.nanoTime()-startedAt)/1_000_000L, fieldTicks, busyTicks);
+            return true;
+        }
         // Never block the wave or its damage on block changes or terrain generation.
         if (start < Cylinder.LENGTH) {
             if (start == 0) sendFlash();
@@ -91,14 +127,14 @@ public final class Pulse {
             }
             start += Cylinder.STEP;
         }
-        if (!terrainDone && !budget.spent()) {
+        if (!terrainDone && !budget.terrainSpent()) {
             if (pending == null) {
                 var plan = new PulsePlan(origin.x,origin.y,origin.z,axis.x,axis.y,axis.z);
                 pending = new PulseSlice(level, shot, plan);
                 // An exact re-fire still deals damage and revisits already processed chunks.
                 // Only reuse terrain work that has not been started by an earlier shot.
                 for (Pulse other : active) {
-                    if (other != this && other.level == level && owner.equals(other.owner)
+                    if (other != this && !other.clearing && other.level == level && owner.equals(other.owner)
                             && other.pending != null && origin.equals(other.origin) && axis.equals(other.axis))
                         pending.skipQueued(other.pending);
                 }
@@ -109,6 +145,17 @@ public final class Pulse {
             }
         }
         return start >= Cylinder.LENGTH && terrainDone;
+    }
+
+    private void removeEntities(ServerPlayer p, AABB box) {
+        for (var e : level.getEntities(p, box, target -> !target.isRemoved()
+                && target.distanceToSqr(origin) <= ClearPlan.SQUARED)) {
+            if (e instanceof Player other) {
+                if (other.isCreative() || other.isSpectator() || !p.canHarmPlayer(other)
+                        || !hit.add(other.getUUID())) continue;
+                other.hurt(DamageSource.playerAttack(p).bypassArmor().bypassMagic(), Cylinder.CORE_DAMAGE);
+            } else e.discard();
+        }
     }
 
     private void sendFlash() {

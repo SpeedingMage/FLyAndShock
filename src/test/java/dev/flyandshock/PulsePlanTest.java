@@ -24,6 +24,7 @@ final class PulsePlanTest {
                 for(int row=0;row<256;row++) {
                     int y=tile.y()+(row>>4), z=tile.z()+(row&15);
                     int full=p.mask(tile.x(),y,z,false);
+                    if (p.full(tile) && full!=65535) throw new AssertionError("full section");
                     int pilot=p.nearAxis(tile) ? p.mask(tile.x(),y,z,true) : 0;
                     if ((pilot & ~full)!=0) throw new AssertionError("pilot outside");
                     int rest=full & ~pilot;

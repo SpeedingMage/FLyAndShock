@@ -3,13 +3,13 @@ package dev.flyandshock;
 import java.util.*;
 
 /** Geometry only. Partition the whole beam into disjoint 16-cube sections once. */
-record PulsePlan(double ox, double oy, double oz, double dx, double dy, double dz) {
+record PulsePlan(double ox, double oy, double oz, double dx, double dy, double dz) implements TerrainPlan {
     record Tile(int x, int y, int z) {}
     private static final double HALF_DIAGONAL = 7.5 * Math.sqrt(3);
     static final int PILOT_RADIUS = 3;
     private static final double LIMIT = Cylinder.RADIUS + HALF_DIAGONAL;
 
-    List<Tile> tiles(int minY, int maxY) {
+    @Override public List<Tile> tiles(int minY, int maxY) {
         double reach = 7.5*(Math.abs(dx)+Math.abs(dy)+Math.abs(dz))+1e-8;
         Set<Tile> found = new LinkedHashSet<>();
         // Short boxes keep the candidate count linear even on a long diagonal.
@@ -48,11 +48,19 @@ record PulsePlan(double ox, double oy, double oz, double dx, double dy, double d
         return Math.max(0,u) + Math.sqrt(Math.max(0,a*a+b*b+c*c-u*u));
     }
 
-    boolean nearAxis(Tile tile) {
+    @Override public boolean nearAxis(Tile tile) {
         double a=tile.x+8-ox, b=tile.y+8-oy, c=tile.z+8-oz;
         double u=a*dx+b*dy+c*dz;
         double limit = PILOT_RADIUS + HALF_DIAGONAL;
         return a*a+b*b+c*c-u*u <= limit*limit+1e-8;
+    }
+
+    @Override public boolean full(Tile tile) {
+        // The shrunken cylinder is convex, so eight corners suffice.
+        for (int corner=0; corner<8; corner++)
+            if (!interior(tile.x + (corner&1)*15, tile.y + ((corner>>1)&1)*15,
+                    tile.z + ((corner>>2)&1)*15)) return false;
+        return true;
     }
 
     boolean contains(int x, int y, int z) {
@@ -66,7 +74,7 @@ record PulsePlan(double ox, double oy, double oz, double dx, double dy, double d
                 && a*a+b*b+c*c-t*t <= radius*radius+1e-8;
     }
 
-    boolean interior(int x, int y, int z) {
+    @Override public boolean interior(int x, int y, int z) {
         double a=x+0.5-ox, b=y+0.5-oy, c=z+0.5-oz;
         double t=a*dx+b*dy+c*dz;
         return t>=1 && t<=Cylinder.LENGTH-1 && a*a+b*b+c*c-t*t <= (Cylinder.RADIUS-1)*(Cylinder.RADIUS-1);
@@ -75,7 +83,7 @@ record PulsePlan(double ox, double oy, double oz, double dx, double dy, double d
     // A cylinder is convex. A row has at most one contiguous interval.
     // Return the 16 local X coordinates as a bit mask so the second pass can omit
     // the exact cells already checked, including protected or cancelled blocks.
-    int mask(int x, int y, int z, boolean pilot) {
+    @Override public int mask(int x, int y, int z, boolean pilot) {
         int radius = pilot ? PILOT_RADIUS : Cylinder.RADIUS;
         // Projection cannot increase distances. Reject entire rows more than
         // half a row away, then check exact endpoints on the remaining rows.
@@ -87,6 +95,16 @@ record PulsePlan(double ox, double oy, double oz, double dx, double dy, double d
         if (r2 > (radius+7.5)*(radius+7.5)+1e-7) return 0;
         if (!pilot && t >= reach && t <= Cylinder.LENGTH-reach
                 && r2 < (radius-7.5)*(radius-7.5)-1e-7) return 0xffff;
+        // Perpendicular rows have a constant axial coordinate.
+        if (dx == 0) {
+            if (t < -1e-9 || t > Cylinder.LENGTH+1e-9) return 0;
+            double span2 = radius*radius + 1e-8 - (b*b+c*c-t*t);
+            if (span2 < 0) return 0;
+            double extent = Math.sqrt(span2);
+            int lo = Math.max(0, (int)Math.ceil(7.5-a-extent));
+            int hi = Math.min(15, (int)Math.floor(7.5-a+extent));
+            return lo > hi ? 0 : (2 << hi) - (1 << lo);
+        }
         int first=0, last=16;
         while (first<16 && !contains(x+first,y,z,radius)) first++;
         if (first==16) return 0;
