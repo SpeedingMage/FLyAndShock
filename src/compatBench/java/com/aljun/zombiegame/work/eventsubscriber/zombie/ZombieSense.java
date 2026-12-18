@@ -4,7 +4,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
-/** Test double for the optional handler's call site. Never shipped in the mod. */
+/** Included only in the optional integration test. */
 public final class ZombieSense {
     public static int breaks, searches;
 

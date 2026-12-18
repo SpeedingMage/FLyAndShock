@@ -1,7 +1,6 @@
 package dev.flyandshock;
 
 import java.util.Arrays;
-import com.aljun.zombiegame.work.eventsubscriber.zombie.ZombieSense;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -55,6 +54,7 @@ public final class PulseBench {
         level = helper.getLevel();
         player = FakePlayerFactory.getMinecraft(level);
         player.moveTo(0, 160 - player.getEyeHeight(), 0, 0, 0);
+        verifyStandalone();
         for (int z=-2; z<=33; z++) for(int x=-3;x<=2;x++) {
             level.getChunkSource().addRegionTicket(LOAD, new ChunkPos(x,z), 0, 1);
         }
@@ -503,28 +503,27 @@ public final class PulseBench {
         if (level.getHeight(Heightmap.Types.WORLD_SURFACE,0,768)>32)
             throw new AssertionError("stale heightmap");
         System.out.println("FIELD_VERIFIED geometry, entities, items, chest, protected blocks, listener replacement and four heightmaps");
-        checkAlertScope();
         checkAppliedMask();
         test.succeed();
     }
 
-    private void checkAlertScope() {
-        var budget = new PulseSlice.Budget(55);
-        MinecraftForge.EVENT_BUS.register(ZombieSense.class);
+    private void verifyStandalone() {
+        var mods = net.minecraftforge.fml.ModList.get().getMods().stream()
+                .map(mod -> mod.getModId()).sorted().toList();
+        if (!mods.equals(java.util.List.of("flyandshock", "forge", "minecraft")))
+            throw new AssertionError("Unexpected mods in standalone test: " + mods);
+        String handler = "com/aljun/zombiegame/work/eventsubscriber/zombie/ZombieSense.class";
+        if (PulseBench.class.getClassLoader().getResource(handler) != null)
+            throw new AssertionError("ZombieGame test fixture leaked into standalone test");
+        Flight.begin(player);
         try {
-            for (int i=0; i<8; i++) {
-                var event = new BlockEvent.BreakEvent(level,CENTER,Blocks.STONE.defaultBlockState(),player);
-                if (i < 5) PulseBreaks.post(event,budget);
-                else if (i == 5) PulseBreaks.post(event,new PulseSlice.Budget(55));
-                else MinecraftForge.EVENT_BUS.post(event);
-                if (event.isCanceled()) throw new AssertionError("break was cancelled");
-            }
-            if (ZombieSense.breaks!=8 || ZombieSense.searches!=4)
-                throw new AssertionError("alert scope "+ZombieSense.breaks+" / "+ZombieSense.searches);
-            System.out.println("FIELD_COMPAT 8 breaks, 2 batched and 2 normal alerts");
+            if (!Flight.active(player) || !player.isFallFlying())
+                throw new AssertionError("Standalone flight failed");
         } finally {
-            MinecraftForge.EVENT_BUS.unregister(ZombieSense.class);
+            Flight.end(player);
         }
+        if (player.isFallFlying()) throw new AssertionError("Standalone flight failed to stop");
+        System.out.println("STANDALONE_OK mods=" + mods + " flight start/stop passed");
     }
 
     // Exercise the client's shared section writer on real chunk storage.

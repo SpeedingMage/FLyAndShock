@@ -2,9 +2,14 @@ plugins {
     id 'net.minecraftforge.gradle' version '6.0.36'
 }
 group = 'dev.flyandshock'
-version = '0.5.2'
+version = '0.5.3'
 base.archivesName = 'flyandshock-1.19.2'
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+def pulseBench = project.hasProperty('pulseBench')
+def compatBench = project.hasProperty('compatBench')
+if (pulseBench && compatBench) {
+    throw new GradleException('Run -PpulseBench and -PcompatBench separately to keep the standalone test isolated.')
+}
 minecraft {
     accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
     mappings channel: 'official', version: '1.19.2'
@@ -13,9 +18,9 @@ minecraft {
             workingDirectory project.file('run')
             mods { flyandshock { source sourceSets.main } }
         }
-        if (project.hasProperty('pulseBench')) {
+        if (pulseBench || compatBench) {
             gameTestServer {
-                workingDirectory project.file('build/pulse-bench')
+                workingDirectory project.file(compatBench ? 'build/compat-bench' : 'build/pulse-bench')
                 property 'forge.enabledGameTestNamespaces', 'minecraft,flyandshock'
             }
         }
@@ -28,7 +33,7 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 jar.finalizedBy('reobfJar')
 jar {
     manifest.attributes('Implementation-Version': project.version, 'MixinConfigs': 'flyandshock.mixins.json')
-    exclude '**/.gitkeep'
+    exclude '**/.gitkeep', '**/PulseBench*.class', '**/ZombieCompatBench*.class', 'com/aljun/**'
 }
 minecraft.runs.configureEach { args '--mixin', 'flyandshock.mixins.json' }
 tasks.register('geometryTest', JavaExec) {
@@ -38,7 +43,5 @@ tasks.register('geometryTest', JavaExec) {
 }
 check.dependsOn geometryTest
 
-if (project.hasProperty('pulseBench')) {
-    sourceSets.main.java.srcDir 'src/bench/java'
-    jar.exclude '**/PulseBench*.class', 'com/aljun/**'
-}
+if (pulseBench) sourceSets.main.java.srcDir 'src/bench/java'
+if (compatBench) sourceSets.main.java.srcDir 'src/compatBench/java'

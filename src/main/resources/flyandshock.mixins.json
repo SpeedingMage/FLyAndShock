@@ -2,6 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "dev.flyandshock.mixin",
+  "plugin": "dev.flyandshock.mixin.OptionalMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "mixins": ["FlightMixin", "ZombieSenseMixin"],
   "injectors": {"defaultRequire": 1}

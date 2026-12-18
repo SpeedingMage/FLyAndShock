@@ -1,6 +1,8 @@
 # FLyAndShock
 
-Minecraft Java 版 1.19.2 生存模式飞行与冲击模组，版本 0.5.2。联机时请同步更新客户端与服务端。目标加载器为 [Forge 43.3.13](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.19.2.html)，OptiFine HD_U_I2 待实测。
+Minecraft Java 版 1.19.2 生存模式飞行与冲击模组，版本 0.5.3。联机时请同步更新客户端与服务端。
+
+**只需 Minecraft 1.19.2 和 [Forge 43.3.13](https://files.minecraftforge.net/net/minecraftforge/forge/index_1.19.2.html)。** 将 FlyAndShock 的 JAR 放进实例的 `mods` 文件夹即可使用飞行、撞击、冲击、震慑和清场。ZombieGame、OptiFine 和其他模组均为可选项。未安装 ZombieGame 时自动跳过僵尸感知联动。OptiFine HD_U_I2 待实测。
 
 **请先用新建测试存档。清场和冲击可以永久移除基岩、末地传送门框架、容器及其内容，也可能影响路径沿途的生物和其他玩家。**
 
@@ -95,7 +97,9 @@ $env:JAVA_HOME = 'E:\Java\javm\jdk\system@17.0.10'
 
 ## 性能测试
 
-在项目目录运行 `gradlew.bat runGameTestServer -PpulseBench -x downloadAssets`。测试使用独立目录 `build/pulse-bench` 和 Forge GameTest 世界，不使用玩家存档。日志中应有 6 条 `PULSE_BENCH case=` 记录，以及光照、保护事件、`DREAD_TEST`、`CRATER_TEST`、`SCATTER_TEST`、`FIELD_PACKET`、`FIELD_VERIFIED`、`FIELD_COMPAT`、`FIELD_MASK` 和测试通过提示。测试类只在开启 `pulseBench` 时编译，不打入发行包。
+在项目目录运行 `gradlew.bat runGameTestServer -PpulseBench -x downloadAssets`。独立运行测试使用 `build/pulse-bench` 和 Forge GameTest 世界，不使用玩家存档。测试先核对只加载了 Minecraft、Forge 和 FlyAndShock，确认没有 ZombieGame 模拟类，再检查飞行启动和停止。日志中应有 `STANDALONE_OK`、6 条 `PULSE_BENCH case=` 记录，以及光照、保护事件、`DREAD_TEST`、`CRATER_TEST`、`SCATTER_TEST`、`FIELD_PACKET`、`FIELD_VERIFIED`、`FIELD_MASK` 和测试通过提示。
+
+另行运行 `gradlew.bat runGameTestServer -PcompatBench -x downloadAssets` 可在 `build/compat-bench` 中测试 ZombieGame 联动。只有这项测试会编译模拟监听器，日志应出现 `FIELD_COMPAT`。两套测试代码和模拟类都不打入发行包。
 
 测试沿 Z 轴发射。石墙场景逐格核对整个 48 × 48 截面，128 格厚和 512 格厚分别清除 230,912 格和 923,648 格，圆柱外的石头保留。每 tick 检查中心 4 × 4 通道是否已完全贯穿，记录为 `center_open`。另检查天空光、萤石照明、箱子及其方块实体、末地传送门框架，以及中途暂停后被取消的破坏事件只触发一次。
 
